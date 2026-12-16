@@ -341,10 +341,7 @@ export class TournamentsService {
 		// убираем dateUpload - это всегда new Date()
 		const { dateUpload, ...rest } = parsedTournament;
 		const res = diff(targetTournament, rest);
-		if (res.length > 0) {
-			return res;
-		} else {
-			return "success";
-		}
+
+		return res.length > 0 ? res : "success";
 	}
 }

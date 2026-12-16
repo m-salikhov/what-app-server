@@ -16,6 +16,7 @@ export class TournamentScheduleService {
 		private tournamentRepo: Repository<Tournament>,
 	) {}
 
+	// @Cron(CronExpression.EVERY_MINUTE)
 	@Cron(CronExpression.EVERY_DAY_AT_3AM)
 	async checkParsing() {
 		try {
@@ -29,8 +30,9 @@ export class TournamentScheduleService {
 		} catch (error) {
 			if (error instanceof Error) {
 				this.mailService.sendAdminEmail("Parse test: error", error.message);
+			} else {
+				this.mailService.sendAdminEmail("Parse test: error", JSON.stringify(error));
 			}
-			this.mailService.sendAdminEmail("Parse test: error", JSON.stringify(error));
 		}
 	}
 

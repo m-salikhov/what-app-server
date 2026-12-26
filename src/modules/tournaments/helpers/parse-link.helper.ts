@@ -1,9 +1,6 @@
-import type { Browser, Page } from "puppeteer";
-import puppeteer from "puppeteer-extra";
 import type { Question } from "../entities/question.entity";
 import type { Tournament } from "../entities/tournament.entity";
 import { imageDimensionsFromStream } from "image-dimensions";
-import stealthPlugin from "puppeteer-extra-plugin-stealth";
 import { Pack } from "../Types/GotQuestionsTypes";
 
 function removeTrailingDot(str: string): string {
@@ -13,163 +10,43 @@ function removeTrailingDot(str: string): string {
 	return str;
 }
 
+function findClosingBracket(str: string, openIndex: number): number {
+	if (str[openIndex] !== "{") throw new Error("По индексу не '{'");
+
+	let depth = 0;
+	for (let i = openIndex; i < str.length; i++) {
+		if (str[i] === "{") depth++;
+		else if (str[i] === "}") {
+			depth--;
+			if (depth === 0) return i;
+		}
+	}
+	return -1; // закрывающая скобка не найдена
+}
+
 const gotQuestionLink = "https://gotquestions.online";
 
-puppeteer.use(stealthPlugin());
-
 export const parseTournamentGotquestions = async (link: string) => {
-	let browser: Browser | undefined;
-	let page: Page | undefined;
-
 	try {
-		browser = await puppeteer.launch({
-			args: ["--no-sandbox", "--disable-setuid-sandbox"],
-			headless: true,
-		});
-		page = await browser.newPage();
-		// Переходим на нужный сайт
-		const response = await page.goto(link, { waitUntil: "networkidle2", timeout: 50000 });
+		const response = await fetch(link);
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-		if (!response || response.status() !== 200) {
-			throw new Error(`Response status: ${response?.status()}`);
-		}
-		// если нужен лог внутри evaluate
-		page.on("console", (msg) => {
-			console.log("Browser console:", msg.text());
-		});
+		const content = await response.text();
 
-		const packData: Pack | null = await page.evaluate(() => {
-			function unescapeDeep<T>(value: T): T {
-				if (typeof value === "string") {
-					// Разэкранируем оставшиеся последовательности из вложенного JSON
-					const unescaped = value
-						.replace(/\\n/g, "\n")
-						.replace(/\\r/g, "\r")
-						.replace(/\\t/g, "\t")
-						.replace(/\\"/g, '"');
-					return unescaped as T;
-				}
-				if (Array.isArray(value)) {
-					return value.map((v) => unescapeDeep(v)) as T;
-				}
-				if (value !== null && typeof value === "object") {
-					const obj = value as Record<string, unknown>;
-					for (const key of Object.keys(obj)) {
-						obj[key] = unescapeDeep(obj[key]);
-					}
-					return value;
-				}
-				return value;
-			}
-			const scripts = document.querySelectorAll("script");
-			for (const script of scripts) {
-				const content = script.textContent;
-				if (!content) continue;
-				if (!content.includes("self.__next_f.push")) continue;
+		//данные пакета лежат в последнем script, начинаются с "pack":
+		const startStr = `\\"pack\\":`;
+		const start = content.lastIndexOf(startStr) + 9;
+		const end = findClosingBracket(content, start) + 1;
 
-				// Ищем "pack" (независимо от кавычек)
-				let idx = content.indexOf("pack");
+		if (start < 10 || end < 10) throw new Error("Не найден валидный pack");
 
-				while (idx !== -1) {
-					// Двигаемся от позиции после "pack" до двоеточия
-					let pos = idx + 4; // длина "pack"
-					while (
-						pos < content.length &&
-						(content[pos] === " " || content[pos] === '"' || content[pos] === "\\")
-					) {
-						pos++;
-					}
-					if (pos < content.length && content[pos] === ":") {
-						// Нашли двоеточие, теперь ищем первую '{' после него
-						let start = pos + 1;
-						while (start < content.length && content[start] !== "{") start++;
-						if (start < content.length) {
-							// Извлекаем объект с учётом вложенности И строковых литералов
-							let depth = 0;
-							let inString = false;
-							let pendingEscape = false; // true, когда в JSON-тексте предыдущий символ был \
-							let i = start;
-							while (i < content.length) {
-								const ch = content[i];
+		const packString = content.slice(start, end);
 
-								// Разбираем JS-escape последовательность в исходнике
-								if (ch === "\\" && i + 1 < content.length) {
-									const next = content[i + 1];
-									let valueChar: string;
-									if (next === "n") valueChar = "\n";
-									else if (next === "t") valueChar = "\t";
-									else if (next === "r") valueChar = "\r";
-									else if (next === '"') valueChar = '"';
-									else if (next === "\\") valueChar = "\\";
-									else valueChar = next;
-									i += 2;
+		const unescaped = JSON.parse(`"${packString}"`);
 
-									if (pendingEscape) {
-										// этот символ экранирован в JSON-тексте — не влияет на состояние строки
-										pendingEscape = false;
-										continue;
-									}
-									if (valueChar === "\\") {
-										// в JSON-тексте это начало escape-последовательности
-										pendingEscape = true;
-										continue;
-									}
-									if (valueChar === '"') {
-										inString = !inString;
-									}
-									continue;
-								}
+		const packData: Pack = JSON.parse(unescaped);
 
-								i++;
-								if (pendingEscape) {
-									pendingEscape = false;
-									continue;
-								}
-								if (inString) continue;
-								if (ch === "{") depth++;
-								else if (ch === "}") {
-									depth--;
-									if (depth === 0) break;
-								}
-							}
-
-							if (depth === 0 && i > start) {
-								let jsonStr = content.substring(start, i);
-
-								if (jsonStr.length > 1000) {
-									// Удаляем экранирующий \ перед кавычками
-									jsonStr = jsonStr.replace(/(?<!\\)\\"/g, '"');
-
-									try {
-										const result = JSON.parse(jsonStr);
-										return unescapeDeep(result);
-									} catch (e) {
-										if (e instanceof SyntaxError) {
-											console.log("SyntaxError:", e.message);
-											const match = e.message.match(/position (\d+)/);
-											if (match) {
-												const posErr = Number(match[1]);
-												const startS = Math.max(0, posErr - 100);
-												const endS = Math.min(jsonStr.length, posErr + 100);
-												const snippet = jsonStr.substring(startS, endS);
-												console.error("Фрагмент вокруг ошибки (позиция", posErr, "):", snippet);
-												console.error("Длина строки:", jsonStr.length);
-											}
-											throw e;
-										}
-									}
-								}
-							}
-						}
-					}
-					// Ищем следующее вхождение "pack"
-					idx = content.indexOf("pack", idx + 1);
-				}
-			}
-			return null;
-		});
-
-		if (!packData) throw new Error("Failed to extract pack data");
+		if (!packData || !packData.tours) throw new Error("Не удалось распарсить pack");
 
 		const { questionsQuantity, toursQuantity } = packData.tours.reduce(
 			(acc, tour) => {
@@ -306,15 +183,11 @@ export const parseTournamentGotquestions = async (link: string) => {
 
 		return tournament;
 	} catch (err) {
-		console.error(err);
-		throw err;
-	} finally {
-		if (browser) {
-			try {
-				await browser.close();
-			} catch (err) {
-				console.error("Ошибка при закрытии браузера:", err);
-			}
+		if (err instanceof Error) {
+			console.error(err.message);
+		} else {
+			console.error(String(err));
 		}
+		throw err;
 	}
 };

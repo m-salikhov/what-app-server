@@ -103,6 +103,7 @@ interface LegacyTournament {
 
 export interface Pack {
 	id: number;
+	type: string;
 	slug: string;
 	title: string;
 	longTitle: string;

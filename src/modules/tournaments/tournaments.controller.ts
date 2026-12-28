@@ -35,8 +35,8 @@ export class TournamentsController {
 
 	@Post("/create-by-link")
 	async parseTournamentByLink(@Body("link") link: string) {
-		if (!link.includes("gotquestions.online"))
-			throw new BadRequestException("Ссылка должна вести на https://gotquestions.online");
+		if (!link.includes("gotquestions.online/pack/"))
+			throw new BadRequestException("Ссылка должна вести на https://gotquestions.online/pack/[id]");
 
 		return this.tournamentsService.parseTournamentByLinkGotquestions(link);
 	}

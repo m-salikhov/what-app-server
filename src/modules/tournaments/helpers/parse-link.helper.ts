@@ -4,14 +4,14 @@ import { imageDimensionsFromStream } from "image-dimensions";
 import { Pack } from "../Types/GotQuestionsTypes";
 
 function removeTrailingDot(str: string): string {
-	if (str.endsWith(".")) {
+	if (str.length > 1 && str.endsWith(".")) {
 		return str.slice(0, -1);
 	}
 	return str;
 }
 
 function findClosingBracket(str: string, openIndex: number): number {
-	if (str[openIndex] !== "{") throw new Error("По индексу не '{'");
+	if (str[openIndex] !== "{") throw new Error("По индексу start не '{'");
 
 	let depth = 0;
 	for (let i = openIndex; i < str.length; i++) {
@@ -29,7 +29,12 @@ const gotQuestionLink = "https://gotquestions.online";
 export const parseTournamentGotquestions = async (link: string) => {
 	try {
 		const response = await fetch(link);
-		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		// if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+		if (!response.ok) {
+			if (response.status === 404)
+				throw new Error(`Турнир с id ${link.split("/").at(-1)} не существует`);
+		}
 
 		const content = await response.text();
 
@@ -46,7 +51,8 @@ export const parseTournamentGotquestions = async (link: string) => {
 
 		const packData: Pack = JSON.parse(unescaped);
 
-		if (!packData || !packData.tours) throw new Error("Не удалось распарсить pack");
+		if (packData.type !== "kvrm")
+			throw new Error("По ссылке пакет не того типа (Своя игра и т.п.)");
 
 		const { questionsQuantity, toursQuantity } = packData.tours.reduce(
 			(acc, tour) => {
@@ -184,7 +190,9 @@ export const parseTournamentGotquestions = async (link: string) => {
 		return tournament;
 	} catch (err) {
 		if (err instanceof Error) {
-			console.error(err.message);
+			// console.error(err);
+			console.log(err.name); // "SyntaxError"
+			console.log(err.message); // "Unexpected end of JSON input"
 		} else {
 			console.error(String(err));
 		}
